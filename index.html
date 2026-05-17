@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NanoMaps V2 Simulator</title>
+    <link rel="stylesheet" href="/styles/main.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "/node_modules/three/build/three.module.js",
+          "three/addons/": "/node_modules/three/examples/jsm/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <main class="app-shell">
+      <section class="sim-stage" aria-label="NanoMaps vascular navigation simulator">
+        <header class="topbar">
+          <div class="brand-lockup">
+            <div class="brand-mark" aria-hidden="true"></div>
+            <div>
+              <h1>NanoMaps</h1>
+              <p>Topology-aware nanorobot localization</p>
+            </div>
+          </div>
+          <div class="status-strip">
+            <div>
+              <span>Mode</span>
+              <strong id="modeReadout">NanoTrack TAPF</strong>
+            </div>
+            <div>
+              <span>Clock</span>
+              <strong id="clockReadout">0.0 s</strong>
+            </div>
+            <div>
+              <span>Confidence</span>
+              <strong id="confidenceReadout">0%</strong>
+            </div>
+            <div>
+              <span>Target</span>
+              <strong id="targetReadout">0%</strong>
+            </div>
+          </div>
+        </header>
+
+        <div class="canvas-wrap">
+          <canvas id="simCanvas" width="1360" height="860"></canvas>
+          <canvas id="sceneCanvas" aria-label="Interactive 3D XYZ vascular scene"></canvas>
+          <div class="floating-hud" id="floatingHud">
+            <div>
+              <span>Observation</span>
+              <strong id="obsReadout">initializing</strong>
+            </div>
+            <div>
+              <span>Branch entropy</span>
+              <strong id="entropyReadout">0.00 bits</strong>
+            </div>
+            <div>
+              <span>Mean error</span>
+              <strong id="errorReadout">0.00 mm</strong>
+            </div>
+          </div>
+          <div class="legend">
+            <span><i class="legend-vessel"></i> vessel radius / flow</span>
+            <span><i class="legend-particle"></i> belief particles</span>
+            <span><i class="legend-truth"></i> true robot</span>
+            <span><i class="legend-target"></i> target basin</span>
+          </div>
+        </div>
+      </section>
+
+      <aside class="control-rail">
+        <nav class="tabs" aria-label="Simulator panels">
+          <button class="tab is-active" data-panel="controlPanel">Sim</button>
+          <button class="tab" data-panel="modelPanel">Model</button>
+          <button class="tab" data-panel="sourcesPanel">Sources</button>
+        </nav>
+
+        <section class="panel is-active" id="controlPanel">
+          <div class="console-card controls-card">
+            <h2>Controls</h2>
+            <div class="button-row">
+              <button class="primary" id="playPauseButton" type="button">Start</button>
+              <button id="resetButton" type="button">Reset</button>
+              <button class="purple" id="newTreeButton" type="button">New Tree</button>
+            </div>
+
+            <label class="slider">
+              <span>Particles <b id="particleLabel">80</b></span>
+              <input id="particleSlider" type="range" min="20" max="240" step="10" value="80" />
+            </label>
+
+            <label class="field">
+              <span>Scene view</span>
+              <select id="sceneModeSelect">
+                <option value="3d">3D XYZ orbit view</option>
+                <option value="2d">2D clinical map</option>
+              </select>
+              <p class="hint">In 3D: left drag rotates, wheel zooms, right drag pans. Axes show X/Y/Z orientation.</p>
+            </label>
+
+            <label class="slider">
+              <span>Steering <b id="steeringLabel">64%</b></span>
+              <input id="steeringSlider" type="range" min="0" max="1" step="0.01" value="0.64" />
+            </label>
+
+            <label class="field check-field compact-check">
+              <input id="stopWhenDoneToggle" type="checkbox" checked />
+              <span>Stop when done (uncheck to loop)</span>
+            </label>
+
+            <label class="field">
+              <span>Tumor branch position</span>
+              <select id="tumorPositionSelect">
+                <option value="0">Position 1 - High-flow branch cluster</option>
+                <option value="1">Position 2 - Upper lateral cluster</option>
+                <option value="2">Position 3 - Anterior branch cluster</option>
+                <option value="3">Position 4 - Upper medial cluster</option>
+                <option value="4">Position 5 - Contralateral cluster</option>
+                <option value="5">Position 6 - Lower lateral cluster</option>
+                <option value="6">Position 7 - Posterior cluster</option>
+                <option value="7">Position 8 - Lower medial cluster</option>
+                <option value="8">Position 9 - Deep central cluster</option>
+              </select>
+              <p class="hint">Places tumor terminal nodes in a different branch cluster of the vascular tree. Flow dynamics and delivery pathways shift with each position.</p>
+            </label>
+
+            <label class="slider">
+              <span>Speed <b id="speedControlLabel">8/s</b></span>
+              <input id="speedSlider" type="range" min="1" max="14" step="1" value="8" />
+            </label>
+
+            <details class="advanced-controls">
+              <summary>Imaging and estimator settings</summary>
+              <label class="field">
+                <span>Estimator</span>
+                <select id="estimatorSelect">
+                  <option value="tapf">NanoTrack TAPF</option>
+                  <option value="rbpf">RBPF branch table</option>
+                  <option value="kalman">Kalman baseline</option>
+                  <option value="freeze">Freeze baseline</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Vascular territory</span>
+                <select id="scenarioSelect">
+                  <option value="brain">Brain M2/M3 tree + Circle of Willis loop</option>
+                  <option value="liver">Hepatic arterial lobe delivery</option>
+                  <option value="coronary">Coronary branch challenge</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Imaging view</span>
+                <select id="viewSelect">
+                  <option value="fused">Fused CTA + real-time MRI</option>
+                  <option value="cta">Pre-op CTA vessel map</option>
+                  <option value="mri">Low-res intra-op MRI</option>
+                </select>
+              </label>
+              <label class="slider">
+                <span>Imaging noise <b id="noiseLabel">1.2 mm</b></span>
+                <input id="noiseSlider" type="range" min="0.2" max="3.0" step="0.1" value="1.2" />
+              </label>
+              <label class="slider">
+                <span>Signal dropout <b id="dropoutLabel">42%</b></span>
+                <input id="dropoutSlider" type="range" min="0" max="0.85" step="0.01" value="0.42" />
+              </label>
+              <label class="slider">
+                <span>Pulsatility <b id="pulseLabel">31%</b></span>
+                <input id="pulseSlider" type="range" min="0" max="0.55" step="0.01" value="0.31" />
+              </label>
+              <label class="slider">
+                <span>Tortuosity <b id="tortuosityLabel">58%</b></span>
+                <input id="tortuositySlider" type="range" min="0" max="1" step="0.01" value="0.58" />
+              </label>
+              <label class="slider">
+                <span>Microvascular density <b id="microLabel">72%</b></span>
+                <input id="microSlider" type="range" min="0" max="1" step="0.01" value="0.72" />
+              </label>
+              <label class="field check-field compact-check">
+                <input id="activeSensingToggle" type="checkbox" checked />
+                <span>Entropy-gated imaging schedule</span>
+              </label>
+              <label class="field check-field compact-check">
+                <input id="realismToggle" type="checkbox" checked />
+                <span>Clinical rendering: tissue, depth, MRI voxels</span>
+              </label>
+            </details>
+          </div>
+
+          <div class="console-card particle-card">
+            <h2>Particles</h2>
+            <div class="particle-stats">
+              <article>
+                <strong id="inTransitMetric">80</strong>
+                <span>In transit</span>
+              </article>
+              <article>
+                <strong id="deliveredMetric">0</strong>
+                <span>Delivered</span>
+              </article>
+              <article>
+                <strong id="clearedMetric">0</strong>
+                <span>Cleared</span>
+              </article>
+            </div>
+            <p class="hint">of <b id="injectedMetric">80</b> injected - cleared via liver / spleen / kidney / lung</p>
+          </div>
+
+          <div class="console-card">
+            <h2>Where Nanobots End Up</h2>
+            <p class="hint">% of injected captured at each organ</p>
+            <canvas class="mini-chart" id="organChart" width="330" height="145"></canvas>
+          </div>
+
+          <div class="console-card">
+            <h2>On-Target % Over Time</h2>
+            <canvas class="mini-chart" id="targetChart" width="330" height="150"></canvas>
+          </div>
+
+          <div class="console-card model-note">
+            <h2>Model</h2>
+            <p>Markov chain - Zweifach-Fung bifurcation (alpha=1.3) - Murray's law radii - Poiseuille flow - tumor-biased active targeting - RES clearance by liver/spleen/kidney/lung.</p>
+            <p><span id="modelSummary">256 nodes - 128 terminals - brain vascular map</span></p>
+          </div>
+
+          <div class="console-card">
+            <h2>Organ Regions</h2>
+            <ul class="organ-legend">
+              <li><i class="organ-tumor"></i> Tumor (Target)</li>
+              <li><i class="organ-liver"></i> Liver</li>
+              <li><i class="organ-spleen"></i> Spleen</li>
+              <li><i class="organ-lung"></i> Lung</li>
+              <li><i class="organ-kidney"></i> Kidney</li>
+              <li><i class="organ-brain"></i> Brain</li>
+              <li><i class="organ-other"></i> Other Tissue</li>
+            </ul>
+          </div>
+        </section>
+
+        <section class="panel" id="modelPanel">
+          <h2>Physics Layer</h2>
+          <div class="equation-card">
+            <span>Branch choice</span>
+            <code>P = (1 - lambda) . Q^alpha + lambda . w_target</code>
+          </div>
+          <div class="equation-card">
+            <span>Murray radius</span>
+            <code>r_parent^3 = r_childA^3 + r_childB^3</code>
+          </div>
+          <div class="equation-card">
+            <span>Poiseuille flow</span>
+            <code>Q proportional to r^4 / L</code>
+          </div>
+          <div class="model-list">
+            <article>
+              <strong>VascuSynth inspired graph</strong>
+              <p>Demand-weighted terminal growth, branch radii, flow, and GXL-style topology are represented in-browser.</p>
+            </article>
+            <article>
+              <strong>Observation ambiguity</strong>
+              <p>Real-time imaging is modeled as a coarse 1-2 mm measurement with dropout and modality scheduling.</p>
+            </article>
+            <article>
+              <strong>Belief on graph edges</strong>
+              <p>Particles stay on vessels, split at bifurcations, and resample by likelihood rather than free-space drift.</p>
+            </article>
+          </div>
+        </section>
+
+        <section class="panel" id="sourcesPanel">
+          <h2>Source Map</h2>
+          <div class="source-scroll" id="sourceList"></div>
+          <figure class="source-figure">
+            <img src="/assets/mri-nanorobotic-system.png" alt="MRI-guided nanorobotic system reference diagram" />
+            <figcaption>Local resource image from the shared export bundle.</figcaption>
+          </figure>
+        </section>
+      </aside>
+    </main>
+
+    <script type="module" src="/src/app.js"></script>
+  </body>
+</html>
