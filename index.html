@@ -144,6 +144,16 @@
                 </select>
               </label>
               <label class="field">
+                <span>V2 vascular engine</span>
+                <select id="vascularEngineSelect">
+                  <option value="svvascularize">svVascularize-style hemodynamic tree</option>
+                  <option value="vascusynth">VascuSynth-style terminal growth</option>
+                  <option value="vmtk">VMTK-style centerline graph</option>
+                  <option value="curated">Curated NanoMaps demo graph</option>
+                </select>
+                <p class="hint">Switches the graph source while keeping the same nanobot, imaging, and TAPF localization layer.</p>
+              </label>
+              <label class="field">
                 <span>Vascular territory</span>
                 <select id="scenarioSelect">
                   <option value="brain">Brain M2/M3 tree + Circle of Willis loop</option>
@@ -243,6 +253,10 @@
         <section class="panel" id="modelPanel">
           <h2>Physics Layer</h2>
           <div class="equation-card">
+            <span>V2 vascular engine</span>
+            <code id="vascularStats">engine=svVascularize | Qmax=0.00 | Qmean=0.00 | pressure drop=0.00 | shear index=0</code>
+          </div>
+          <div class="equation-card">
             <span>Branch choice</span>
             <code>P = (1 - lambda) . Q^alpha + lambda . w_target</code>
           </div>
@@ -255,6 +269,10 @@
             <code>Q proportional to r^4 / L</code>
           </div>
           <div class="model-list">
+            <article>
+              <strong>Open-source vascular engines</strong>
+              <p>V2 implements clean-room patterns inspired by svVascularize, VMTK, vascularmd, OpenBF, and VascuSynth: graph generation, centerlines, Murray radii, pressure drops, and flow-weighted routing.</p>
+            </article>
             <article>
               <strong>VascuSynth inspired graph</strong>
               <p>Demand-weighted terminal growth, branch radii, flow, and GXL-style topology are represented in-browser.</p>

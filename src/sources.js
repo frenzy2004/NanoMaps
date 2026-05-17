@@ -60,6 +60,42 @@ export const sources = [
     url: "https://github.com/sfu-mial/VascuSynth"
   },
   {
+    title: "SimVascular/svVascularize",
+    kind: "GitHub",
+    detail: "Open-source vascular generation and multi-fidelity hemodynamic simulation reference; V2 mirrors the graph-generation plus flow-field idea in-browser.",
+    url: "https://github.com/SimVascular/svVascularize"
+  },
+  {
+    title: "vmtk/vmtk",
+    kind: "GitHub",
+    detail: "Vascular Modeling Toolkit reference for segmentation, centerlines, bifurcation geometry, smoothing, and meshing concepts.",
+    url: "https://github.com/vmtk/vmtk"
+  },
+  {
+    title: "megdec/vascularmd",
+    kind: "GitHub",
+    detail: "Cerebral arterial network surface reconstruction reference. Used only as design inspiration because of GPL licensing.",
+    url: "https://github.com/megdec/vascularmd"
+  },
+  {
+    title: "INSIGNEO/openBF",
+    kind: "GitHub",
+    detail: "Apache-2.0 one-dimensional blood-flow solver reference for pressure, flow, and pulse propagation ideas.",
+    url: "https://github.com/INSIGNEO/openBF"
+  },
+  {
+    title: "chcomin/pyvane",
+    kind: "GitHub",
+    detail: "Vascular network analysis reference for future image-to-graph import and vessel graph statistics.",
+    url: "https://github.com/chcomin/pyvane"
+  },
+  {
+    title: "RUB-Bioinf/VesselExpress",
+    kind: "GitHub",
+    detail: "Segmentation, skeletonization, and graph construction reference for future real-image vascular imports.",
+    url: "https://github.com/RUB-Bioinf/VesselExpress"
+  },
+  {
     title: "VascuSynth project page",
     kind: "Web",
     detail: "Defines VascuSynth as a generator of volumetric vascular trees, ground-truth segmentations, bifurcations, branch properties, and hierarchy.",

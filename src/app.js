@@ -1,4 +1,5 @@
 import { sources } from "./sources.js";
+import { buildV2VascularGraph, vascularModelProfiles } from "./vascular-models.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
@@ -15,6 +16,7 @@ const state = {
   time: 0,
   lastFrame: performance.now(),
   scenario: "brain",
+  vascularEngine: "svvascularize",
   estimator: "tapf",
   graph: null,
   rng: mulberry32(42),
@@ -110,6 +112,7 @@ const els = {
   newTreeButton: document.getElementById("newTreeButton"),
   estimatorSelect: document.getElementById("estimatorSelect"),
   scenarioSelect: document.getElementById("scenarioSelect"),
+  vascularEngineSelect: document.getElementById("vascularEngineSelect"),
   sceneModeSelect: document.getElementById("sceneModeSelect"),
   viewSelect: document.getElementById("viewSelect"),
   tumorPositionSelect: document.getElementById("tumorPositionSelect"),
@@ -139,6 +142,7 @@ const els = {
   organChart: document.getElementById("organChart"),
   targetChart: document.getElementById("targetChart"),
   modelSummary: document.getElementById("modelSummary"),
+  vascularStats: document.getElementById("vascularStats"),
   sourceList: document.getElementById("sourceList")
 };
 
@@ -199,12 +203,22 @@ function pseudo(index, salt = 0) {
 }
 
 function makeGraph(kind) {
+  if (state.vascularEngine !== "curated") {
+    const generated = buildV2VascularGraph({
+      territory: kind,
+      engine: state.vascularEngine,
+      tumorPosition: state.tumorPosition,
+      treeSeed: state.treeSeed,
+      tumorPositions
+    });
+    return finalizeGraph(generated.nodes, generated.edges, generated.targetId, generated.metadata);
+  }
   if (kind === "liver") return buildLiverGraph();
   if (kind === "coronary") return buildCoronaryGraph();
   return buildBrainGraph();
 }
 
-function finalizeGraph(nodes, edges, targetId) {
+function finalizeGraph(nodes, edges, targetId, metadata = {}) {
   const nodeMap = new Map(nodes.map((node) => [node.id, node]));
   const edgeMap = new Map();
   const outgoing = new Map(nodes.map((node) => [node.id, []]));
@@ -230,7 +244,10 @@ function finalizeGraph(nodes, edges, targetId) {
       y: mid.y + (normal.y / normalLen) * curve
     };
     edge.flow = edge.flow || Math.pow(edge.radius, 4) / Math.max(0.08, edge.length);
-    edge.speedMm = 1.1 + edge.radius * 5.2 + Math.sqrt(edge.flow) * 0.18;
+    edge.pressureDrop = edge.pressureDrop || edge.flow * edge.length / Math.max(0.000001, edge.radius ** 4) * 0.0000016;
+    edge.wallShear = edge.wallShear || edge.flow / Math.max(0.000001, edge.radius ** 3);
+    edge.oxygenation = edge.oxygenation ?? clamp(0.52 + Math.sqrt(edge.flow) * 0.08, 0.35, 0.96);
+    edge.speedMm = 0.95 + edge.radius * 6.5 + Math.sqrt(edge.flow) * 0.24;
     edgeMap.set(edge.id, edge);
     outgoing.get(edge.from).push(edge);
   });
@@ -245,7 +262,16 @@ function finalizeGraph(nodes, edges, targetId) {
 
   const target = nodeMap.get(targetId);
   const microVessels = makeMicroVessels(nodes, edges, nodeMap, outgoing, targetId);
-  return { nodes, edges, nodeMap, edgeMap, outgoing, target, targetId, microVessels };
+  const flowStats = summarizeFlow(edges);
+  return { nodes, edges, nodeMap, edgeMap, outgoing, target, targetId, microVessels, metadata: { ...metadata, flowStats } };
+}
+
+function summarizeFlow(edges) {
+  const maxFlow = Math.max(...edges.map((edge) => edge.flow || 0), 0);
+  const meanFlow = edges.reduce((acc, edge) => acc + (edge.flow || 0), 0) / Math.max(1, edges.length);
+  const maxPressureDrop = Math.max(...edges.map((edge) => edge.pressureDrop || 0), 0);
+  const maxShear = Math.max(...edges.map((edge) => edge.wallShear || 0), 0);
+  return { maxFlow, meanFlow, maxPressureDrop, maxShear };
 }
 
 function makeMicroVessels(nodes, edges, nodeMap, outgoing, targetId) {
@@ -423,7 +449,8 @@ function resetSimulation() {
   els.playPauseButton.textContent = "Start";
   state.particleCount = Math.max(360, state.injectionCount * 8);
   const seedBase = state.scenario === "brain" ? 42 : state.scenario === "liver" ? 89 : 133;
-  const seed = seedBase + state.treeSeed * 101 + state.tumorPosition * 17;
+  const engineOffset = { curated: 0, svvascularize: 401, vascusynth: 733, vmtk: 911 }[state.vascularEngine] || 0;
+  const seed = seedBase + engineOffset + state.treeSeed * 101 + state.tumorPosition * 17;
   state.rng = mulberry32(seed);
   state.graph = makeGraph(state.scenario);
   threeState.rebuildNeeded = true;
@@ -710,6 +737,21 @@ function addThreeLabel(text, color, anchor, offset, scale = 3) {
   threeState.labels.add(leader);
 }
 
+function shouldLabelNode(nodeItem, outgoing, labelCount = 0) {
+  if (nodeItem.target) return true;
+  if (state.vascularEngine === "curated") return outgoing.length > 1;
+  if (nodeItem.id === "root" || nodeItem.id === "entry") return true;
+  if (labelCount >= 12) return false;
+  if (outgoing.length >= 3) return true;
+  const label = nodeItem.label.toLowerCase();
+  return outgoing.length > 1 && (
+    label.includes("trunk") ||
+    label.includes("lobar") ||
+    label.includes("lad") ||
+    (nodeItem.pressure || 0) > 84
+  );
+}
+
 function connectedEdgeCount(nodeId) {
   if (!state.graph) return 0;
   return state.graph.edges.filter((edge) => edge.from === nodeId || edge.to === nodeId).length;
@@ -875,9 +917,11 @@ function rebuildThreeScene() {
   threeState.dynamic.add(threeState.targetMesh);
   addThreeLabel(threeLabelText(state.graph.target), 0xffd36e, targetPos, threeLabelOffset(state.graph.target), 3.1);
 
+  let labelCount = 0;
   state.graph.nodes.forEach((nodeItem) => {
     const outgoing = state.graph.outgoing.get(nodeItem.id) || [];
-    if (outgoing.length <= 1 || nodeItem.target) return;
+    if (nodeItem.target || !shouldLabelNode(nodeItem, outgoing, labelCount)) return;
+    labelCount += 1;
     const anchor = pointTo3D(nodeItem, nodeItem.depth ?? 0.5);
     addThreeLabel(threeLabelText(nodeItem), 0xa9d4ff, anchor, threeLabelOffset(nodeItem), 2.35);
   });
@@ -1111,10 +1155,12 @@ function branchWeights(nodeId, steering) {
     const to = state.graph.nodeMap.get(edge.to);
     const flowBias = Math.pow(Math.max(0.001, edge.flow), alpha);
     const targetBias = 1 / Math.pow(distance(to, state.graph.target) + 0.045, 1.25);
+    const pressureBias = 1 + clamp(edge.pressureGradient || 0, 0, 1.8) * 0.18;
+    const shearPenalty = 1 / (1 + clamp(edge.wallShearNorm || 0, 0, 2) * 0.12);
     const radiusBias = 1 + edge.radius * 18;
     return {
       edge,
-      raw: ((1 - steering) * flowBias + steering * targetBias) * radiusBias
+      raw: ((1 - steering) * flowBias + steering * targetBias) * radiusBias * pressureBias * shearPenalty
     };
   });
   const sum = weights.reduce((acc, item) => acc + item.raw, 0) || 1;
@@ -1223,6 +1269,7 @@ function moveSwarmBot(bot, dt) {
 }
 
 function classifyClearanceOrgan(nodeItem, bot) {
+  if (nodeItem.organ) return nodeItem.organ;
   const label = `${nodeItem.id} ${nodeItem.label}`.toLowerCase();
   if (state.scenario === "brain" && (label.includes("cortex") || label.includes("deep") || label.includes("posterior"))) return "brain";
   if (state.scenario === "coronary" && label.includes("distal")) return "other";
@@ -1720,10 +1767,11 @@ function drawTaperedVessel(edge, w, h, width, index) {
     const p0 = screen(positionOnEdge(edge, u0), w, h);
     const p1 = screen(positionOnEdge(edge, u1), w, h);
     const local = 1 - smoothstep((u0 + u1) / 2) * (1 - edge.taper);
-    const oxygen = 0.62 + 0.28 * pseudo(index, 31) + 0.1 * Math.sin(state.time * 2 + edge.phase + u0 * 4);
+    const oxygen = clamp((edge.oxygenation ?? 0.65) + 0.07 * Math.sin(state.time * 2 + edge.phase + u0 * 4), 0.25, 1);
+    const shearGlow = clamp(edge.wallShearNorm || 0, 0, 1);
     ctx.strokeStyle = edge.to === state.graph.targetId
-      ? `rgba(232, ${98 + oxygen * 70}, ${75 + oxygen * 40}, 0.96)`
-      : `rgba(${112 + oxygen * 62}, ${28 + oxygen * 38}, ${38 + oxygen * 30}, 0.94)`;
+      ? `rgba(232, ${98 + oxygen * 72}, ${75 + oxygen * 44}, 0.96)`
+      : `rgba(${105 + oxygen * 72 + shearGlow * 16}, ${26 + oxygen * 38}, ${38 + oxygen * 30}, 0.93)`;
     ctx.lineWidth = Math.max(1.5, width * local);
     ctx.beginPath();
     ctx.moveTo(p0.x, p0.y);
@@ -1846,9 +1894,11 @@ function drawBranchLabels(w, h) {
   ctx.save();
   ctx.font = "12px Inter, system-ui, sans-serif";
   ctx.textBaseline = "middle";
+  let labelCount = 0;
   state.graph.nodes.forEach((nodeItem) => {
     const outgoing = state.graph.outgoing.get(nodeItem.id) || [];
-    if (outgoing.length <= 1 && !nodeItem.target) return;
+    if (!shouldLabelNode(nodeItem, outgoing, labelCount)) return;
+    labelCount += nodeItem.target ? 0 : 1;
     const p = screen(nodeItem, w, h);
     ctx.fillStyle = nodeItem.target ? "rgba(246, 212, 132, 0.96)" : "rgba(244, 239, 230, 0.72)";
     ctx.fillText(nodeItem.label, p.x + 9, p.y - 10);
@@ -1933,7 +1983,13 @@ function updateHud() {
   els.deliveredMetric.textContent = `${counts.delivered}`;
   els.clearedMetric.textContent = `${counts.cleared}`;
   els.injectedMetric.textContent = `${state.injectionCount}`;
-  els.modelSummary.textContent = `${state.graph.nodes.length + state.graph.microVessels.length} nodes - ${state.graph.microVessels.length} terminals - ${state.scenario} vascular map - imaging duty ${Math.round(duty * 100)}%`;
+  const meta = state.graph.metadata || {};
+  const flow = meta.flowStats || {};
+  const engine = meta.engineLabel || vascularModelProfiles[state.vascularEngine]?.label || state.scenario;
+  els.modelSummary.textContent = `${state.graph.nodes.length + state.graph.microVessels.length} nodes - ${state.graph.microVessels.length} terminals - ${engine} - imaging duty ${Math.round(duty * 100)}%`;
+  if (els.vascularStats) {
+    els.vascularStats.textContent = `engine=${vascularModelProfiles[state.vascularEngine]?.shortLabel || state.vascularEngine} | Qmax=${(flow.maxFlow || 0).toFixed(2)} | Qmean=${(flow.meanFlow || 0).toFixed(2)} | pressure drop=${(flow.maxPressureDrop || 0).toFixed(2)} | shear index=${(flow.maxShear || 0).toFixed(0)}`;
+  }
   if (state.playing) {
     state.onTargetHistory.push(targetMass * 100);
     if (state.onTargetHistory.length > 150) state.onTargetHistory.shift();
@@ -2044,6 +2100,10 @@ function bindControls() {
   });
   els.scenarioSelect.addEventListener("change", () => {
     state.scenario = els.scenarioSelect.value;
+    resetSimulation();
+  });
+  els.vascularEngineSelect.addEventListener("change", () => {
+    state.vascularEngine = els.vascularEngineSelect.value;
     resetSimulation();
   });
   els.sceneModeSelect.addEventListener("change", () => {
